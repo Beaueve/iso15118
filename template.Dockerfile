@@ -1,5 +1,5 @@
 # Build image
-FROM python:3.10.0-buster as build
+FROM python:3.10.0-bullseye as build
 
 WORKDIR /usr/src/app
 
@@ -33,7 +33,7 @@ RUN poetry build
 # CMD exec /bin/bash -c "trap : TERM INT; sleep infinity & wait"
 
 # Runtime image (which is smaller than the build one)
-FROM python:3.10.0-buster
+FROM python:3.10.0-bullseye
 WORKDIR /usr/src/app
 # Installs Java
 RUN apt update && apt install -y default-jre

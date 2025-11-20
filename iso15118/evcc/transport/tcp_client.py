@@ -2,7 +2,9 @@ import asyncio
 import logging
 import socket
 from ipaddress import IPv6Address
+from typing import Optional
 
+from iso15118.evcc.transport.tls_secret_disclosure import TLSMasterSecretDiscloser
 from iso15118.shared.security import get_ssl_context
 
 logger = logging.getLogger(__name__)
@@ -12,7 +14,13 @@ SLEEP = 10
 
 class TCPClient(asyncio.Protocol):
     # pylint: disable=too-many-instance-attributes
-    def __init__(self, session_handler_queue, port, is_tls):
+    def __init__(
+        self,
+        session_handler_queue,
+        port,
+        is_tls,
+        tls_secret_discloser: Optional[TLSMasterSecretDiscloser] = None,
+    ):
         self._closed = False
         self.reader = None
         self.writer = None
@@ -21,8 +29,11 @@ class TCPClient(asyncio.Protocol):
         self._rcv_queue: asyncio.Queue = asyncio.Queue()
         self._last_message_sent = None
         self.ssl_context = None
+        self._tls_secret_discloser = tls_secret_discloser
         if is_tls:
             self.ssl_context = get_ssl_context(False)
+            if self.ssl_context and self._tls_secret_discloser:
+                self._tls_secret_discloser.configure_context(self.ssl_context)
 
     @staticmethod
     async def create(
@@ -31,11 +42,12 @@ class TCPClient(asyncio.Protocol):
         session_handler_queue: asyncio.Queue,
         is_tls: bool,
         iface: str,
+        tls_secret_discloser: Optional[TLSMasterSecretDiscloser] = None,
     ) -> "TCPClient":
         """
         TCPClient setup
         """
-        self = TCPClient(session_handler_queue, port, is_tls)
+        self = TCPClient(session_handler_queue, port, is_tls, tls_secret_discloser)
 
         # When using IPv6 addresses, the interface must be specified in the
         # host IP string or we need to connect using the full socket address,
@@ -55,5 +67,8 @@ class TCPClient(asyncio.Protocol):
             raise exc
         except Exception as exc:
             raise exc
+
+        if is_tls and self._tls_secret_discloser:
+            self._tls_secret_discloser.disclose_pending()
 
         return self

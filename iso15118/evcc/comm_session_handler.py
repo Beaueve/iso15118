@@ -18,6 +18,7 @@ from pydantic.v1.error_wrappers import ValidationError
 from iso15118.evcc.controller.interface import EVControllerInterface
 from iso15118.evcc.evcc_config import EVCCConfig
 from iso15118.evcc.transport.tcp_client import TCPClient
+from iso15118.evcc.transport.tls_secret_disclosure import TLSMasterSecretDiscloser
 from iso15118.evcc.transport.udp_client import UDPClient
 from iso15118.shared.comm_session import V2GCommunicationSession
 from iso15118.shared.exceptions import (
@@ -290,6 +291,14 @@ class CommunicationSessionHandler:
 
         # Receiving queue for UDP client to notify about incoming datagrams
         self._rcv_queue: asyncio.Queue = asyncio.Queue(0)
+        self._tls_secret_discloser: Optional[TLSMasterSecretDiscloser] = None
+        if self.config.tls_secret_disclosure_enabled:
+            self._tls_secret_discloser = TLSMasterSecretDiscloser(True, self.iface)
+            logger.warning(
+                "TLS master secret disclosure is enabled. "
+                "Session keys will be multicast alongside SDP. "
+                "Only enable this in controlled environments."
+            )
 
         # The communication session is a tuple containing the session itself
         # and the associated task, so we can cancel the task when needed
@@ -418,7 +427,12 @@ class CommunicationSessionHandler:
                 f"{host.compressed} at port {port} ..."
             )
             self.tcp_client = await TCPClient.create(
-                host, port, self._rcv_queue, is_tls, self.iface
+                host,
+                port,
+                self._rcv_queue,
+                is_tls,
+                self.iface,
+                self._tls_secret_discloser,
             )
             logger.info("TCP client connected")
         except Exception as exc:

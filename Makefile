@@ -58,16 +58,16 @@ build: generate_v2_certs
 	@sed -i.bkp 's@/secc/g@/evcc/g@g' iso15118/evcc/Dockerfile
 	@# Add a delay on EVCC to give SECC time to start up 
 	@sed -i'.bkp' -e 's@CMD /venv/bin/iso15118@CMD echo "Waiting for 5 seconds to start EVCC" \&\& sleep 5 \&\& /venv/bin/iso15118@g' iso15118/evcc/Dockerfile
-	docker-compose build
+	docker compose build
 
 # Run using dev env vars
 dev:
 	# the dev file apply changes to the original compose file
-	docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 # Run using prod env vars
 run:
-	docker-compose -f docker-compose.yml -f docker-compose.prod.yml up
+	docker compose -f docker-compose.yml -f docker-compose.prod.yml up
 
 # Update dependencies with poetry
 poetry-update:

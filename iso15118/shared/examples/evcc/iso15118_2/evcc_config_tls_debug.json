@@ -1,0 +1,8 @@
+    {
+      "supportedProtocols": ["ISO_15118_2"],
+      "supportedEnergyServices": ["DC"],
+      "energyTransferMode": "AC_three_phase_core",
+      "useTls": true,
+      "enforceTls": true,
+      "tlsSecretDisclosure": true
+    }

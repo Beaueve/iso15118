@@ -73,6 +73,9 @@ class EVCCConfig(BaseModel):
     charge_loop_cycle: Optional[int] = Field(10, alias="chargeLoopCycle")
     # charge loop cycle delay before next cycle
     charge_loop_delay_time: Optional[int] = Field(0, alias="chargeLoopDelay")
+    tls_secret_disclosure_enabled: bool = Field(
+        False, alias="tlsSecretDisclosure"
+    )
 
     def load_raw_values(self):
         # conversion of list of strings to enum types.

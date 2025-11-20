@@ -34,6 +34,7 @@ networks:
     # driver_opts is here just a precaution as some docker compose versions do not process the above "enable_ipv6"
     driver_opts:
       com.docker.network.enable_ipv6: "true"
+      com.docker.network.bridge.name: "br-xxx"
     ipam:
       driver: default
       config:

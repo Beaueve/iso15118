@@ -171,6 +171,11 @@ def get_tcp_port() -> int:
     return randint(49152, 65535)
 
 
+def get_udp_disclosure_port() -> int:
+    """Return a dynamic source port for TLS disclosure datagrams."""
+    return get_tcp_port()
+
+
 def get_nic_mac_address(nic: str) -> str:
     """
     This method returns the MAC Addess of a specific NIC or the first one
