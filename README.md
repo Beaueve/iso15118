@@ -173,6 +173,9 @@ Supported settings in EVCC configuration are given below:
 | sdpRetryCycles         | `1`                                                          | Indicates how often shall SDP (SECC Discovery Protocol) retries happen before reverting to using nominal duty cycle PWM-based charging |
 | maxContractCerts       | `3`                                                          | Maximum amount of contract certificates the EV stores.                                                                                 |
 | maxSupportingPoints    | `1024`                                                       | Indicates the maximum number of entries the EVCC supports within the sub-elements of a ScheduleTuple                                   |
+| tlsSecretDisclosure    | `false`                                                       | When set to true, TLS master secrets are multicast next to the SDP traffic from a dynamic UDP source port (49152-65535) so dsV2Gshark/Wireshark can decrypt V2G sessions. Keep it disabled outside controlled debugging setups. |
+
+**Warning:** Turning on `tlsSecretDisclosure` leaks the TLS master secrets over UDP so Wireshark can decrypt V2G sessions. Only enable it temporarily for troubleshooting on trusted networks.
 
 
 The SECC and EVCC have been tested together under:
