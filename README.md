@@ -2,6 +2,8 @@
 
 Python Implementation of the ISO 15118 -2 [^1] and -20 [^2] protocols
 
+This fork is able to send a TLS disclosure packet, which can be interpretted by the [dsV2Gshark Wireshark plugin](https://github.com/dspace-group/dsV2Gshark) for on the fly TLS decryption.
+
 ## How to fire it up :fire:
 
 The ISO 15118 -2 and -20 code live in the directory `iso15118`.
