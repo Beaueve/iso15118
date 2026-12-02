@@ -1546,7 +1546,9 @@ class DCPreCharge(StateEVCC):
             payload_type = ISOV20PayloadTypes.DC_MAINSTREAM
             timeout = Timeouts.DC_PRE_CHARGE_REQ
             namespace = Namespace.ISO_V20_DC
-            self.pre_charge_finished_message_built_once = True
+            self.pre_charge_finished_message_built_once = (
+                next_request.ev_processing == Processing.FINISHED
+            )
 
         self.create_next_message(
             next_state,
