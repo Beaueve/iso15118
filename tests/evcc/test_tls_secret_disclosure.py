@@ -1,6 +1,13 @@
+import asyncio
+import ssl
+from ipaddress import IPv6Address
 from pathlib import Path
 from typing import List, Tuple
+from unittest.mock import AsyncMock, Mock
 
+import pytest
+
+from iso15118.evcc.transport.tcp_client import TCPClient
 from iso15118.evcc.transport.tls_secret_disclosure import TLSMasterSecretDiscloser
 from iso15118.shared.network import SDP_MULTICAST_GROUP, SDP_SERVER_PORT
 
@@ -27,7 +34,18 @@ class DummySocket:
         pass
 
 
-def test_discloser_sends_udp_datagrams(monkeypatch):
+@pytest.mark.parametrize(
+    "label",
+    [
+        "CLIENT_RANDOM",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+        "CLIENT_TRAFFIC_SECRET_0",
+        "SERVER_TRAFFIC_SECRET_0",
+        "EXPORTER_SECRET",
+    ],
+)
+def test_discloser_sends_udp_datagrams(monkeypatch, label):
     dummy_socket = DummySocket()
     monkeypatch.setattr(
         "iso15118.evcc.transport.tls_secret_disclosure.socket.socket",
@@ -47,12 +65,12 @@ def test_discloser_sends_udp_datagrams(monkeypatch):
     assert keylog_path is not None
 
     keylog_file = Path(keylog_path)
-    keylog_file.write_text("CLIENT_RANDOM AABBCC DDEEFF\n", encoding="utf-8")
+    keylog_file.write_text(f"{label} AABBCC DDEEFF\n", encoding="utf-8")
 
     discloser.disclose_pending()
     assert dummy_socket.payloads == [
         (
-            b"CLIENT_RANDOM AABBCC DDEEFF",
+            f"{label} AABBCC DDEEFF".encode("ascii"),
             (SDP_MULTICAST_GROUP, SDP_SERVER_PORT, 0, 7),
         )
     ]
@@ -71,6 +89,37 @@ def test_discloser_sends_udp_datagrams(monkeypatch):
     )
 
     discloser.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handshake_fails", [False, True])
+async def test_tcp_client_discloses_secrets_after_handshake(monkeypatch, handshake_fails):
+    context = Mock()
+    discloser = Mock(spec=TLSMasterSecretDiscloser)
+    error = ssl.SSLError("handshake failed")
+    connection = AsyncMock(
+        return_value=(Mock(), Mock()),
+        side_effect=error if handshake_fails else None,
+    )
+    monkeypatch.setattr(
+        "iso15118.evcc.transport.tcp_client.get_ssl_context", lambda _: context
+    )
+    monkeypatch.setattr(
+        "iso15118.evcc.transport.tcp_client.asyncio.open_connection", connection
+    )
+
+    connect = TCPClient.create(
+        IPv6Address("fe80::1"), 15118, asyncio.Queue(), True, "eth0", discloser
+    )
+    if handshake_fails:
+        with pytest.raises(ssl.SSLError) as caught:
+            await connect
+        assert caught.value is error
+    else:
+        await connect
+
+    discloser.configure_context.assert_called_once_with(context)
+    discloser.disclose_pending.assert_called_once_with()
 
 
 def test_discloser_disabled_skips_initialisation(monkeypatch):

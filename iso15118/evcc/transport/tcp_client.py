@@ -63,12 +63,9 @@ class TCPClient(asyncio.Protocol):
                 family=socket.AF_INET6,
                 ssl=self.ssl_context,
             )
-        except ConnectionRefusedError as exc:
-            raise exc
-        except Exception as exc:
-            raise exc
-
-        if is_tls and self._tls_secret_discloser:
-            self._tls_secret_discloser.disclose_pending()
+        finally:
+            # TLS 1.3 handshake secrets may exist even if the handshake fails.
+            if is_tls and self._tls_secret_discloser:
+                self._tls_secret_discloser.disclose_pending()
 
         return self
