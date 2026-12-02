@@ -100,7 +100,9 @@ def get_random_bytes(nbytes: int) -> bytes:
     return secrets.token_bytes(nbytes)
 
 
-def get_ssl_context(server_side: bool) -> Optional[SSLContext]:
+def get_ssl_context(
+    server_side: bool, *, tls_certificate_version: str = "iso-2"
+) -> Optional[SSLContext]:
     """
     Creates an SSLContext object for the TCP client or TCP server.
     An SSL context holds various data longer-lived than single SSL
@@ -121,6 +123,8 @@ def get_ssl_context(server_side: bool) -> Optional[SSLContext]:
     Args:
         server_side: Whether this SSLContext object is for the TLS server (True)
                      or TLS client (False)
+        tls_certificate_version: EVCC TLS certificate set ('iso-2' or 'iso-20').
+                                 Does not change server-side certificate paths.
 
     Returns:
         An SSLContext object
@@ -188,10 +192,21 @@ def get_ssl_context(server_side: bool) -> Optional[SSLContext]:
             "ECDHE-ECDSA-AES128-SHA256"
         )
     else:
+        if tls_certificate_version not in ("iso-2", "iso-20"):
+            raise ValueError("tls_certificate_version must be 'iso-2' or 'iso-20'")
+        pki_dir = os.path.join(
+            str(shared_settings[SettingKey.PKI_PATH]),
+            "iso15118_20" if tls_certificate_version == "iso-20" else "iso15118_2",
+        )
+        cert_dir = os.path.join(pki_dir, "certs")
+        key_dir = os.path.join(pki_dir, "private_keys")
+        logger.info("EVCC TLS certificate directory: %s", pki_dir)
         # Load the V2G Root CA certificate(s) to validate the SECC's leaf and
         # Sub-CA CPO certificates. The cafile string is the path to a file of
         # concatenated (if several exist) V2G Root CA certificates in PEM format
-        ssl_context.load_verify_locations(cafile=CertPath.V2G_ROOT_PEM)
+        ssl_context.load_verify_locations(
+            cafile=os.path.join(cert_dir, "v2gRootCACert.pem")
+        )
         ssl_context.check_hostname = False
         ssl_context.verify_mode = VerifyMode.CERT_REQUIRED
         # In 15118-20, the EVCC must support all cipher suites in the spec [V2G20-2459]
@@ -206,9 +221,11 @@ def get_ssl_context(server_side: bool) -> Optional[SSLContext]:
         if shared_settings[SettingKey.ENABLE_TLS_1_3]:
             try:
                 ssl_context.load_cert_chain(
-                    certfile=CertPath.OEM_CERT_CHAIN_PEM,
-                    keyfile=KeyPath.OEM_LEAF_PEM,
-                    password=load_priv_key_pass(KeyPasswordPath.OEM_LEAF_KEY_PASSWORD),
+                    certfile=os.path.join(cert_dir, "oemCertChain.pem"),
+                    keyfile=os.path.join(key_dir, "oemLeaf.key"),
+                    password=load_priv_key_pass(
+                        os.path.join(key_dir, "oemLeafPassword.txt")
+                    ),
                 )
             except SSLError:
                 logger.exception(

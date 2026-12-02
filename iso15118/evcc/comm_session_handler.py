@@ -433,6 +433,9 @@ class CommunicationSessionHandler:
                 is_tls,
                 self.iface,
                 self._tls_secret_discloser,
+                tls_certificate_version=(
+                    self.config.get_tls_certificate_version() if is_tls else "iso-2"
+                ),
             )
             logger.info("TCP client connected")
         except Exception as exc:

@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from aiofile import async_open
 from pydantic.v1 import BaseModel, Field, validator
@@ -51,6 +51,10 @@ class EVCCConfig(BaseModel):
     # If the USE_TLS setting is set to False and ENFORCE_TLS is set to True, then
     # ENFORCE_TLS overrules USE_TLS.
     enforce_tls: bool = Field(False, alias="enforceTls")
+    # TLS precedes SAP, so mixed protocol offers need an explicit PKI selection.
+    tls_certificate_version: Optional[Literal["iso-2", "iso-20"]] = Field(
+        None, alias="tlsCertificateVersion"
+    )
     # Supported protocols, used for SupportedAppProtocol (SAP). The order in which
     # the protocols are listed here determines the priority (i.e. first list entry
     # the protocols are listed here determines the priority (i.e. first list entry
@@ -85,6 +89,28 @@ class EVCCConfig(BaseModel):
         self.supported_protocols = load_requested_protocols(
             self.raw_supported_protocols
         )
+        if self.use_tls or self.enforce_tls:
+            self.get_tls_certificate_version()
+
+    def get_tls_certificate_version(self) -> str:
+        """Select the EVCC TLS PKI before application protocol negotiation."""
+        if self.tls_certificate_version is not None:
+            return self.tls_certificate_version
+
+        protocols = self.supported_protocols or load_requested_protocols(
+            self.raw_supported_protocols
+        )
+        versions = {
+            "iso-20" if protocol.ns in Protocol.v20_namespaces() else "iso-2"
+            for protocol in protocols
+        }
+        if len(versions) != 1:
+            raise ValueError(
+                "Mixed ISO-2/DIN and ISO-20 TLS offers require "
+                "tlsCertificateVersion ('iso-2' or 'iso-20'): "
+                "TLS certificates are selected before protocol negotiation."
+            )
+        return versions.pop()
 
     @validator("max_supporting_points", pre=True, always=True)
     def check_max_supporting_points(cls, value):
@@ -125,6 +151,10 @@ async def load_from_file(file_name: str) -> EVCCConfig:
                 if not key.startswith("raw"):
                     logger.info(f"{key:30}: {value}")
         return ev_config
+    except ValueError:
+        # Do not replace an invalid TLS configuration with default settings.
+        logger.exception("Invalid EVCC configuration in %s", file_name)
+        raise
     except Exception as err:
         logger.debug(f"Error on loading evcc config file:{err}")
     return EVCCConfig()

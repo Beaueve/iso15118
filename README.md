@@ -170,6 +170,7 @@ Supported settings in EVCC configuration are given below:
 | supportedEnergyServices| `AC`                                                         | Selected energy services mode for EVCC.                                                                                                |
 | useTls                 | `True`                                                       | Whether or not the EVCC signals the preference to communicate with a TLS connection                                                    |
 | enforceTls             | `False`                                                      | Whether or not the EVCC will only accept TLS connections                                                                               |
+| tlsCertificateVersion  | automatic for a single protocol family                       | EVCC TLS certificate set: `iso-2` or `iso-20`. Required for mixed ISO-2/DIN and ISO-20 TLS offers.                                        |
 | isCertInstallNeeded    | `False`                                                      | Indicates if the installation of a contract certificate is needed                                                                      |
 | energyTransferMode     | `AC_three_phase_core`                                        | Energy transfer mode requested for the current charging session.                                                                       |
 | sdpRetryCycles         | `1`                                                          | Indicates how often shall SDP (SECC Discovery Protocol) retries happen before reverting to using nominal duty cycle PWM-based charging |
@@ -178,6 +179,29 @@ Supported settings in EVCC configuration are given below:
 | tlsSecretDisclosure    | `false`                                                       | When set to true, TLS master secrets are multicast next to the SDP traffic from a dynamic UDP source port (49152-65535) so dsV2Gshark/Wireshark can decrypt V2G sessions. Keep it disabled outside controlled debugging setups. |
 
 **Warning:** Turning on `tlsSecretDisclosure` leaks the TLS master secrets over UDP so Wireshark can decrypt V2G sessions. Only enable it temporarily for troubleshooting on trusted networks.
+
+For TLS, an ISO-20-only `supportedProtocols` list automatically selects
+`PKI_PATH/iso15118_20`; an ISO-2/DIN-only list selects `PKI_PATH/iso15118_2`.
+An explicit `tlsCertificateVersion` overrides this selection. Mixed offers
+(including the default protocol list when TLS is enabled) must specify it:
+
+```json
+{
+  "supportedProtocols": ["ISO_15118_2", "ISO_15118_20_DC"],
+  "tlsCertificateVersion": "iso-20",
+  "useTls": true
+}
+```
+
+The selected directory supplies `certs/v2gRootCACert.pem`,
+`certs/oemCertChain.pem`, `private_keys/oemLeaf.key`, and
+`private_keys/oemLeafPassword.txt`. TLS happens before application protocol
+negotiation, so this choice remains fixed even for mixed offers. Trust roots are
+not merged and failed connections do not retry with another certificate set.
+Non-TLS sessions need no certificate selection. `ENABLE_TLS_1_3=1` is still
+required separately to enable TLS 1.3 and load the EVCC's OEM identity.
+This setting changes only EVCC TLS paths, not SECC or application-layer
+Plug & Charge certificate paths.
 
 
 The SECC and EVCC have been tested together under:

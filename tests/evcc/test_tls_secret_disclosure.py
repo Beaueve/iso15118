@@ -102,7 +102,8 @@ async def test_tcp_client_discloses_secrets_after_handshake(monkeypatch, handsha
         side_effect=error if handshake_fails else None,
     )
     monkeypatch.setattr(
-        "iso15118.evcc.transport.tcp_client.get_ssl_context", lambda _: context
+        "iso15118.evcc.transport.tcp_client.get_ssl_context",
+        lambda _, **kwargs: context,
     )
     monkeypatch.setattr(
         "iso15118.evcc.transport.tcp_client.asyncio.open_connection", connection
