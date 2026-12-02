@@ -1,4 +1,4 @@
-"""EVCC TLS PKI selection and mutual authentication regression tests."""
+"""EVCC protocol-based TLS version and certificate selection regression tests."""
 
 import asyncio
 import json
@@ -29,22 +29,25 @@ from iso15118.shared.settings import SettingKey, shared_settings
         (["ISO_15118_20_AC"], None, "iso-20"),
         (["ISO_15118_20_DC"], None, "iso-20"),
         (["ISO_15118_20_AC", "ISO_15118_20_DC"], None, "iso-20"),
-        (["ISO_15118_2", "ISO_15118_20_DC"], "iso-2", "iso-2"),
-        (["ISO_15118_2", "ISO_15118_20_DC"], "iso-20", "iso-20"),
-        (["ISO_15118_20_DC"], "iso-2", "iso-2"),
-        (["ISO_15118_2"], "iso-20", "iso-20"),
+        (["ISO_15118_20_DC"], "iso-2", "iso-20"),
+        (["ISO_15118_2"], "iso-20", "iso-2"),
+        (["ISO_15118_2"], "iso-99", "iso-2"),
     ],
 )
 def test_certificate_selection(protocols, explicit, expected):
     config = EVCCConfig(supportedProtocols=protocols, tlsCertificateVersion=explicit)
     config.load_raw_values()
     assert config.get_tls_certificate_version() == expected
+    assert "tls_certificate_version" not in config.dict()
 
 
 @pytest.mark.parametrize("use_tls,enforce_tls", [(True, False), (False, True)])
-def test_mixed_tls_offers_require_explicit_selection(use_tls, enforce_tls):
-    config = EVCCConfig(useTls=use_tls, enforceTls=enforce_tls)
-    with pytest.raises(ValueError, match="tlsCertificateVersion"):
+@pytest.mark.parametrize("explicit", [None, "iso-2", "iso-20"])
+def test_mixed_tls_offers_are_rejected(use_tls, enforce_tls, explicit):
+    config = EVCCConfig(
+        useTls=use_tls, enforceTls=enforce_tls, tlsCertificateVersion=explicit
+    )
+    with pytest.raises(ValueError, match="single protocol family"):
         config.load_raw_values()
 
 
@@ -53,16 +56,25 @@ def test_non_tls_mixed_offers_need_no_selection():
 
 
 def test_invalid_certificate_version_is_rejected():
-    with pytest.raises(ValueError, match="tlsCertificateVersion"):
-        EVCCConfig(tlsCertificateVersion="iso-99")
+    with pytest.raises(ValueError, match="tls_certificate_version"):
+        get_ssl_context(False, tls_certificate_version="iso-99")
 
 
 @pytest.mark.asyncio
 async def test_file_loader_does_not_hide_ambiguous_tls_config(tmp_path):
     config_file = tmp_path / "evcc.json"
     config_file.write_text(json.dumps({"useTls": True}))
-    with pytest.raises(ValueError, match="tlsCertificateVersion"):
+    with pytest.raises(ValueError, match="single protocol family"):
         await load_from_file(str(config_file))
+
+
+def test_plaintext_iso20_needs_no_tls_context(monkeypatch):
+    config = EVCCConfig(supportedProtocols=["ISO_15118_20_DC"], useTls=False)
+    config.load_raw_values()
+    context = Mock(side_effect=AssertionError("Plaintext must not load TLS material"))
+    monkeypatch.setattr("iso15118.evcc.transport.tcp_client.get_ssl_context", context)
+    assert TCPClient(None, 15118, False).ssl_context is None
+    context.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -141,10 +153,10 @@ def pki_root(tmp_path_factory):
     return root
 
 
-@pytest.fixture
-def tls_settings(monkeypatch, pki_root):
+@pytest.fixture(params=[False, True])
+def tls_settings(monkeypatch, pki_root, request):
     monkeypatch.setitem(shared_settings, SettingKey.PKI_PATH, str(pki_root))
-    monkeypatch.setitem(shared_settings, SettingKey.ENABLE_TLS_1_3, True)
+    monkeypatch.setitem(shared_settings, SettingKey.ENABLE_TLS_1_3, request.param)
     return pki_root
 
 
@@ -188,19 +200,26 @@ def _handshake(client_context, server_context):
 
 
 @pytest.mark.parametrize("version", [2, 20])
-def test_selected_pki_mutually_authenticates(tls_settings, version):
+def test_protocol_selects_tls_version_and_identity(tls_settings, version):
     context = get_ssl_context(False, tls_certificate_version=f"iso-{version}")
-    client, server = _handshake(context, _server_context(tls_settings, version))
-    assert client.version() == server.version() == "TLSv1.3"
-    for peer, identity in [(client, "secc"), (server, "oem")]:
+    client, server = _handshake(
+        context, _server_context(tls_settings, version, tls13=version == 20)
+    )
+    expected_version = "TLSv1.3" if version == 20 else "TLSv1.2"
+    assert client.version() == server.version() == expected_version
+    peers = [(client, "secc")]
+    if version == 20:
+        peers.append((server, "oem"))
+    else:
+        assert server.getpeercert() is None
+    for peer, identity in peers:
         cert = x509.load_der_x509_certificate(peer.getpeercert(binary_form=True))
         assert cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == (
             f"{version}-{identity}"
         )
 
 
-def test_default_client_keeps_iso2_tls12(tls_settings, monkeypatch):
-    monkeypatch.setitem(shared_settings, SettingKey.ENABLE_TLS_1_3, False)
+def test_default_client_keeps_iso2_tls12(tls_settings):
     client, _ = _handshake(
         get_ssl_context(False), _server_context(tls_settings, 2, tls13=False)
     )
@@ -208,8 +227,83 @@ def test_default_client_keeps_iso2_tls12(tls_settings, monkeypatch):
 
 
 def test_library_secc_still_uses_iso2_pki(tls_settings):
-    client, server = _handshake(get_ssl_context(False), get_ssl_context(True))
-    assert client.version() == server.version() == "TLSv1.3"
+    enabled = shared_settings[SettingKey.ENABLE_TLS_1_3]
+    server_context = get_ssl_context(True)
+    assert server_context.verify_mode == (
+        ssl.CERT_REQUIRED if enabled else ssl.CERT_NONE
+    )
+    client_context = get_ssl_context(False)
+    if enabled:
+        # An independent client for the unchanged SECC TLS 1.3 / ISO-2 PKI setup.
+        client_context.minimum_version = client_context.maximum_version = (
+            ssl.TLSVersion.TLSv1_3
+        )
+        base = tls_settings / "iso15118_2"
+        client_context.load_cert_chain(
+            base / "certs/oemCertChain.pem",
+            base / "private_keys/oemLeaf.key",
+            password=(base / "private_keys/oemLeafPassword.txt").read_text(),
+        )
+    client, server = _handshake(client_context, server_context)
+    expected_version = "TLSv1.3" if enabled else "TLSv1.2"
+    assert client.version() == server.version() == expected_version
+
+
+@pytest.mark.parametrize("version", [2, 20])
+def test_other_tls_version_is_rejected(tls_settings, version):
+    context = get_ssl_context(False, tls_certificate_version=f"iso-{version}")
+    with pytest.raises(ssl.SSLError):
+        _handshake(context, _server_context(tls_settings, version, tls13=version == 2))
+
+
+def test_iso2_needs_no_oem_identity(tls_settings, tmp_path, monkeypatch):
+    certs = tmp_path / "iso15118_2/certs"
+    certs.mkdir(parents=True)
+    shutil.copyfile(
+        tls_settings / "iso15118_2/certs/v2gRootCACert.pem",
+        certs / "v2gRootCACert.pem",
+    )
+    monkeypatch.setitem(shared_settings, SettingKey.PKI_PATH, str(tmp_path))
+    client, _ = _handshake(
+        get_ssl_context(False), _server_context(tls_settings, 2, tls13=False)
+    )
+    assert client.version() == "TLSv1.2"
+
+
+def _client_hello_extensions(context):
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = context.wrap_bio(incoming, outgoing, server_side=False)
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    record = outgoing.read()
+    assert record[0] == 22  # TLS handshake record
+    assert record[5] == 1  # ClientHello
+    hello = record[9:]  # Skip record and handshake headers
+    offset = 34  # legacy_version and random
+    offset += 1 + hello[offset]  # session ID
+    offset += 2 + int.from_bytes(hello[offset : offset + 2], "big")  # cipher suites
+    offset += 1 + hello[offset]  # compression methods
+    end = offset + 2 + int.from_bytes(hello[offset : offset + 2], "big")
+    offset += 2
+    extensions = {}
+    while offset < end:
+        kind = int.from_bytes(hello[offset : offset + 2], "big")
+        length = int.from_bytes(hello[offset + 2 : offset + 4], "big")
+        offset += 4
+        extensions[kind] = hello[offset : offset + length]
+        offset += length
+    assert offset == end
+    return extensions
+
+
+@pytest.mark.parametrize("version", [2, 20])
+def test_client_hello_supported_versions(tls_settings, version):
+    context = get_ssl_context(False, tls_certificate_version=f"iso-{version}")
+    extensions = _client_hello_extensions(context)
+    if version == 2:
+        assert 43 not in extensions  # V2G20-2063: omit supported_versions
+    else:
+        assert extensions[43] == b"\x02\x03\x04"  # Only TLS 1.3
 
 
 def test_iso20_client_does_not_trust_iso2_root(tls_settings):

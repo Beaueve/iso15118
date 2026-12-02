@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import List, Literal, Optional
+from typing import List, Optional
 
 from aiofile import async_open
 from pydantic.v1 import BaseModel, Field, validator
@@ -51,10 +51,6 @@ class EVCCConfig(BaseModel):
     # If the USE_TLS setting is set to False and ENFORCE_TLS is set to True, then
     # ENFORCE_TLS overrules USE_TLS.
     enforce_tls: bool = Field(False, alias="enforceTls")
-    # TLS precedes SAP, so mixed protocol offers need an explicit PKI selection.
-    tls_certificate_version: Optional[Literal["iso-2", "iso-20"]] = Field(
-        None, alias="tlsCertificateVersion"
-    )
     # Supported protocols, used for SupportedAppProtocol (SAP). The order in which
     # the protocols are listed here determines the priority (i.e. first list entry
     # the protocols are listed here determines the priority (i.e. first list entry
@@ -93,10 +89,7 @@ class EVCCConfig(BaseModel):
             self.get_tls_certificate_version()
 
     def get_tls_certificate_version(self) -> str:
-        """Select the EVCC TLS PKI before application protocol negotiation."""
-        if self.tls_certificate_version is not None:
-            return self.tls_certificate_version
-
+        """Select the EVCC TLS version and PKI before protocol negotiation."""
         protocols = self.supported_protocols or load_requested_protocols(
             self.raw_supported_protocols
         )
@@ -106,9 +99,9 @@ class EVCCConfig(BaseModel):
         }
         if len(versions) != 1:
             raise ValueError(
-                "Mixed ISO-2/DIN and ISO-20 TLS offers require "
-                "tlsCertificateVersion ('iso-2' or 'iso-20'): "
-                "TLS certificates are selected before protocol negotiation."
+                "TLS requires a single protocol family: select either "
+                "ISO-2/DIN or ISO-20 in supportedProtocols. "
+                "TLS versions and certificates are selected before protocol negotiation."
             )
         return versions.pop()
 

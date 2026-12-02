@@ -123,8 +123,9 @@ def get_ssl_context(
     Args:
         server_side: Whether this SSLContext object is for the TLS server (True)
                      or TLS client (False)
-        tls_certificate_version: EVCC TLS certificate set ('iso-2' or 'iso-20').
-                                 Does not change server-side certificate paths.
+        tls_certificate_version: EVCC protocol family: 'iso-2' selects TLS 1.2
+                                 and ISO-2 PKI; 'iso-20' selects TLS 1.3 and ISO-20
+                                 PKI. Does not change server-side settings.
 
     Returns:
         An SSLContext object
@@ -134,7 +135,17 @@ def get_ssl_context(
          as well as read the password.
     """
 
-    if shared_settings[SettingKey.ENABLE_TLS_1_3]:
+    if not server_side:
+        if tls_certificate_version not in ("iso-2", "iso-20"):
+            raise ValueError("tls_certificate_version must be 'iso-2' or 'iso-20'")
+        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        tls_version = (
+            ssl.TLSVersion.TLSv1_3
+            if tls_certificate_version == "iso-20"
+            else ssl.TLSVersion.TLSv1_2
+        )
+        ssl_context.minimum_version = ssl_context.maximum_version = tls_version
+    elif shared_settings[SettingKey.ENABLE_TLS_1_3]:
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
     else:
         # Specifying protocol as `PROTOCOL_TLS` does best effort.
@@ -192,8 +203,6 @@ def get_ssl_context(
             "ECDHE-ECDSA-AES128-SHA256"
         )
     else:
-        if tls_certificate_version not in ("iso-2", "iso-20"):
-            raise ValueError("tls_certificate_version must be 'iso-2' or 'iso-20'")
         pki_dir = os.path.join(
             str(shared_settings[SettingKey.PKI_PATH]),
             "iso15118_20" if tls_certificate_version == "iso-20" else "iso15118_2",
@@ -218,7 +227,7 @@ def get_ssl_context(
             "ECDHE-ECDSA-AES128-SHA256"
         )
 
-        if shared_settings[SettingKey.ENABLE_TLS_1_3]:
+        if tls_certificate_version == "iso-20":
             try:
                 ssl_context.load_cert_chain(
                     certfile=os.path.join(cert_dir, "oemCertChain.pem"),
